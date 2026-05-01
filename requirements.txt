@@ -1,0 +1,20 @@
+# 智能冰箱管家 - Python依赖
+
+# 核心依赖
+opencv-python>=4.5.0
+numpy>=1.19.0
+
+# 可选：深度学习模型（如需使用真实的图像识别模型）
+# tensorflow>=2.5.0
+# torch>=1.9.0
+# torchvision>=0.10.0
+
+# 可选：图像处理增强
+# pillow>=8.0.0
+
+# 可选：数据可视化（用于高级报告）
+# matplotlib>=3.3.0
+# pandas>=1.2.0
+
+# 可选：API调用（如需使用外部食谱API）
+# requests>=2.25.0
