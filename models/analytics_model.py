@@ -1,124 +1,75 @@
 """
 分析模型
 封装消耗分析和报告生成的业务逻辑
+
+实现 IAnalyticsService 接口
 """
 
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
-from enum import Enum
+
+# 从核心层导入数据类和接口（不再重复定义）
+from core import (
+    IAnalyticsService, IIngredientService,
+    ConsumptionStats, PurchaseSuggestion, WasteAnalysis, MonthlyReport,
+    UrgencyLevel
+)
 
 from core.exceptions import handle_error, ErrorHandler
 from config import messages
 
 
-class UrgencyLevel(Enum):
-    """紧急程度"""
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
-
-
-@dataclass
-class ConsumptionStats:
-    """消耗统计数据"""
-    period_days: int = 30
-    total_consumptions: int = 0
-    total_ingredients_used: float = 0.0
-    top_ingredients: List[Dict[str, Any]] = field(default_factory=list)
-    category_breakdown: List[Dict[str, Any]] = field(default_factory=list)
-    daily_usage: List[Dict[str, Any]] = field(default_factory=list)
-    average_daily: float = 0.0
-
-
-@dataclass
-class PurchaseSuggestion:
-    """采购建议"""
-    ingredient_name: str
-    category: str
-    suggested_quantity: float
-    unit: str
-    reason: str
-    urgency: UrgencyLevel
-    
-    @property
-    def urgency_label(self) -> str:
-        """获取紧急程度标签"""
-        labels = {
-            UrgencyLevel.HIGH: messages.ui.urgency_high,
-            UrgencyLevel.MEDIUM: messages.ui.urgency_medium,
-            UrgencyLevel.LOW: messages.ui.urgency_low,
-        }
-        return labels.get(self.urgency, str(self.urgency))
-
-
-@dataclass
-class WasteAnalysis:
-    """浪费分析"""
-    period_days: int = 90
-    expired_count: int = 0
-    critical_count: int = 0
-    warning_count: int = 0
-    estimated_wasted_value: float = 0.0
-    estimated_at_risk_value: float = 0.0
-    expired_items: List[Dict[str, Any]] = field(default_factory=list)
-    at_risk_items: List[Dict[str, Any]] = field(default_factory=list)
-    prevention_tips: List[str] = field(default_factory=list)
-
-
-@dataclass
-class MonthlyReport:
-    """月度报告"""
-    year: int
-    month: int
-    summary: Dict[str, Any]
-    top_ingredients: List[Dict[str, Any]]
-    category_breakdown: List[Dict[str, Any]]
-    purchase_suggestions: List[PurchaseSuggestion]
-    waste_analysis: WasteAnalysis
-    
-    @property
-    def period_label(self) -> str:
-        """获取周期标签"""
-        return f"{self.year}年{self.month}月"
-
-
-class AnalyticsModel:
+class AnalyticsModel(IAnalyticsService):
     """
     分析模型
-    封装消耗分析和报告生成的业务逻辑
+    
+    实现 IAnalyticsService 接口
+    
+    设计原则：
+    1. 依赖倒置：依赖于 IIngredientService 接口，而非具体实现
+    2. 构造函数注入：所有依赖必须通过构造函数传入
+    3. 单一职责：只负责数据分析的业务逻辑
+    
+    注意：
+    - 这个类不再负责创建底层依赖
+    - 底层依赖的创建移到了组装层（Composition Root）
     """
     
-    def __init__(self, consumption_analyzer=None, ingredient_model=None):
+    def __init__(self, consumption_analyzer=None, ingredient_service: IIngredientService = None):
         """
         构造函数
-        支持依赖注入
+        
+        Args:
+            consumption_analyzer: 消耗分析器实例
+            ingredient_service: 食材服务（必须实现 IIngredientService 接口）
         """
         self._analyzer = consumption_analyzer
-        self._ingredient_model = ingredient_model
+        self._ingredient_service = ingredient_service
         
         self._error_handler = ErrorHandler()
         self._module_name = "AnalyticsModel"
     
     @property
     def analyzer(self):
-        """延迟初始化分析器"""
+        """延迟初始化分析器（向后兼容）"""
         if self._analyzer is None:
             from analytics.consumption_analyzer import ConsumptionAnalyzer
             self._analyzer = ConsumptionAnalyzer()
         return self._analyzer
     
     @property
-    def ingredient_model(self):
-        """延迟初始化食材模型"""
-        if self._ingredient_model is None:
+    def ingredient_service(self):
+        """延迟初始化食材服务（向后兼容）"""
+        if self._ingredient_service is None:
             from models.ingredient_model import IngredientModel
-            self._ingredient_model = IngredientModel()
-        return self._ingredient_model
+            self._ingredient_service = IngredientModel()
+        return self._ingredient_service
+    
+    # ==================== IAnalyticsService 接口实现 ====================
     
     def get_consumption_stats(self, days: int = 30) -> ConsumptionStats:
         """
-        获取消耗统计
+        获取消耗统计（IAnalyticsService 接口实现）
         """
         with handle_error(self._module_name) as ctx:
             raw_stats = self.analyzer.get_consumption_stats(days)
@@ -138,7 +89,7 @@ class AnalyticsModel:
     
     def get_purchase_suggestions(self) -> List[PurchaseSuggestion]:
         """
-        获取采购建议
+        获取采购建议（IAnalyticsService 接口实现）
         """
         with handle_error(self._module_name) as ctx:
             raw_suggestions = self.analyzer.generate_purchase_suggestions()
@@ -172,7 +123,7 @@ class AnalyticsModel:
     
     def get_waste_analysis(self, days: int = 90) -> WasteAnalysis:
         """
-        获取浪费分析
+        获取浪费分析（IAnalyticsService 接口实现）
         """
         with handle_error(self._module_name) as ctx:
             raw_analysis = self.analyzer.generate_waste_analysis(days)
@@ -194,7 +145,7 @@ class AnalyticsModel:
     
     def generate_monthly_report(self, year: int = None, month: int = None) -> MonthlyReport:
         """
-        生成月度报告
+        生成月度报告（IAnalyticsService 接口实现）
         """
         if year is None:
             year = datetime.now().year
@@ -261,7 +212,7 @@ class AnalyticsModel:
     
     def export_report_text(self, report: MonthlyReport) -> str:
         """
-        导出报告为文本
+        导出报告为文本（IAnalyticsService 接口实现）
         """
         try:
             return self.analyzer.export_report_text({
@@ -287,6 +238,8 @@ class AnalyticsModel:
             })
         except Exception:
             return self._generate_simple_report_text(report)
+    
+    # ==================== 内部辅助方法 ====================
     
     def _generate_simple_report_text(self, report: MonthlyReport) -> str:
         """
@@ -345,7 +298,7 @@ class AnalyticsModel:
         
         return "\n".join(lines)
     
-    # ==================== 格式化方法 ====================
+    # ==================== 扩展方法（非接口必需） ====================
     
     def format_top_ingredients_text(self, stats: ConsumptionStats) -> str:
         """

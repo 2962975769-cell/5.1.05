@@ -1,6 +1,10 @@
 """
 主控制器
 协调视图和模型，处理业务逻辑
+
+遵循依赖倒置原则：
+- 依赖于抽象接口，而非具体实现
+- 所有依赖必须通过构造函数注入，不允许内部硬编码创建
 """
 
 import tkinter as tk
@@ -8,20 +12,21 @@ from tkinter import filedialog
 from typing import Dict, Any, Optional, List
 from datetime import datetime
 
-from core.exceptions import ErrorHandler, ValidationError, handle_error
-from config import Config, ui_config, messages
-
-# 模型
-from models.ingredient_model import (
-    IngredientModel, Ingredient, IngredientStatus, RecognitionResult
+# 核心组件 - 使用抽象接口而非具体实现
+from core import (
+    # 接口
+    IIngredientService, IRecipeService, IAnalyticsService,
+    # 数据类（数据类不属于实现细节，可以直接使用）
+    Ingredient, IngredientStatus, RecognitionResult,
+    Recipe, RecipeRecommendation,
+    ConsumptionStats, PurchaseSuggestion, WasteAnalysis, MonthlyReport,
+    # 异常处理
+    ErrorHandler, handle_error
 )
-from models.recipe_model import RecipeModel, RecipeRecommendation
-from models.analytics_model import (
-    AnalyticsModel, ConsumptionStats, PurchaseSuggestion, 
-    WasteAnalysis, MonthlyReport
-)
 
-# 视图
+from config import ui_config, messages
+
+# 视图 - 视图层是稳定的，可以直接导入
 from views.main_view import MainView
 from views.dialogs import AddEditDialogView, AboutDialogView
 from views.ingredient_views import RecognitionResultView, MarkUsedDialogView
@@ -31,36 +36,51 @@ from views.analytics_view import ReportDialogView, WasteAnalysisDialogView
 class MainController:
     """
     主控制器
-    协调视图和模型，处理所有业务逻辑
+    
+    设计原则：
+    1. 依赖倒置：依赖于抽象接口 IIngredientService, IRecipeService, IAnalyticsService
+    2. 构造函数注入：所有依赖必须通过构造函数传入，不允许内部硬编码创建
+    3. 单一职责：只负责协调视图和服务，不包含具体业务逻辑
     """
     
     def __init__(self, 
                  root: tk.Tk,
-                 ingredient_model: IngredientModel = None,
-                 recipe_model: RecipeModel = None,
-                 analytics_model: AnalyticsModel = None):
+                 ingredient_service: IIngredientService,
+                 recipe_service: IRecipeService,
+                 analytics_service: IAnalyticsService):
         """
-        构造函数
-        支持依赖注入
+        构造函数 - 强制依赖注入
+        
+        重要：所有依赖必须通过外部传入，不允许内部硬编码创建实例
+        这确保了：
+        1. 完全的控制反转
+        2. 易于单元测试（可以注入Mock对象）
+        3. 未来替换实现时无需修改控制器代码
         
         Args:
             root: Tk根窗口
-            ingredient_model: 食材模型（可选，依赖注入）
-            recipe_model: 食谱模型（可选，依赖注入）
-            analytics_model: 分析模型（可选，依赖注入）
+            ingredient_service: 食材服务（必须实现 IIngredientService 接口）
+            recipe_service: 食谱服务（必须实现 IRecipeService 接口）
+            analytics_service: 分析服务（必须实现 IAnalyticsService 接口）
+        
+        Raises:
+            ValueError: 如果任何依赖为 None
         """
+        # 强制验证依赖 - 不允许 None
+        self._validate_dependencies(ingredient_service, recipe_service, analytics_service)
+        
         self._root = root
         
-        # 初始化模型（支持依赖注入）
-        self._ingredient_model = ingredient_model or IngredientModel()
-        self._recipe_model = recipe_model or RecipeModel(self._ingredient_model)
-        self._analytics_model = analytics_model or AnalyticsModel()
+        # 存储依赖（使用接口类型注解）
+        self._ingredient_service: IIngredientService = ingredient_service
+        self._recipe_service: IRecipeService = recipe_service
+        self._analytics_service: IAnalyticsService = analytics_service
         
         # 错误处理器
         self._error_handler = ErrorHandler()
         self._module_name = "MainController"
         
-        # 创建视图
+        # 创建视图（视图层是稳定的，可以直接创建）
         self._main_view = MainView(root)
         self._main_view.create_ui()
         
@@ -70,28 +90,43 @@ class MainController:
         # 初始化数据
         self._initialize_data()
     
+    def _validate_dependencies(self, 
+                                ingredient_service: IIngredientService,
+                                recipe_service: IRecipeService,
+                                analytics_service: IAnalyticsService):
+        """
+        验证依赖是否为 None
+        
+        这是一个关键的保护措施，确保：
+        1. 外部容器必须提供所有依赖
+        2. 不允许意外的 None 值
+        """
+        if ingredient_service is None:
+            raise ValueError("ingredient_service 必须通过依赖注入提供，不能为 None")
+        
+        if recipe_service is None:
+            raise ValueError("recipe_service 必须通过依赖注入提供，不能为 None")
+        
+        if analytics_service is None:
+            raise ValueError("analytics_service 必须通过依赖注入提供，不能为 None")
+        
+        # 可选：验证是否实现了接口
+        # 注意：Python 是动态类型语言，这里我们只验证是否为 None
+        # 如果需要严格的接口验证，可以使用 isinstance 检查
+    
+    # ==================== 回调注册 ====================
+    
     def _register_callbacks(self):
         """注册所有视图回调"""
-        # 主视图回调
         self._register_main_view_callbacks()
-        
-        # 食材列表视图回调
         self._register_ingredient_list_callbacks()
-        
-        # 食材详情视图回调
         self._register_ingredient_detail_callbacks()
-        
-        # 食谱视图回调
         self._register_recipe_view_callbacks()
-        
-        # 分析视图回调
         self._register_analytics_view_callbacks()
     
     def _register_main_view_callbacks(self):
         """注册主视图回调"""
         view = self._main_view
-        
-        # 菜单回调
         view.register_callback(view.CB_ON_REFRESH_ALL, self._on_refresh_all)
         view.register_callback(view.CB_ON_EXIT, self._on_exit)
         view.register_callback(view.CB_ON_CAMERA_RECOGNITION, self._on_camera_recognition)
@@ -145,16 +180,9 @@ class MainController:
     def _initialize_data(self):
         """初始化数据"""
         with handle_error(self._module_name):
-            # 刷新食材列表
             self._refresh_ingredients()
-            
-            # 检查过期预警
             self._check_expiry_alerts()
-            
-            # 刷新食谱推荐
             self._refresh_recipes()
-            
-            # 刷新分析数据
             self._refresh_analytics()
     
     # ==================== 食材相关回调 ====================
@@ -171,17 +199,15 @@ class MainController:
             if not list_view:
                 return
             
-            # 获取筛选条件
             category = list_view.current_category
             sort_by = list_view.current_sort
             
-            # 获取食材
-            ingredients = self._ingredient_model.get_all_ingredients(
+            # 调用服务接口 - 不关心具体实现
+            ingredients = self._ingredient_service.get_all_ingredients(
                 category=category,
                 sort_by=sort_by
             )
             
-            # 更新视图
             list_view.update_ingredients(ingredients)
     
     def _on_ingredient_select(self, ingredient_id: Optional[int]):
@@ -195,8 +221,7 @@ class MainController:
                 detail_view.update_detail(None)
                 return
             
-            # 获取食材详情
-            ingredient = self._ingredient_model.get_ingredient_by_id(ingredient_id)
+            ingredient = self._ingredient_service.get_ingredient_by_id(ingredient_id)
             detail_view.update_detail(ingredient)
     
     def _on_category_change(self, category: str):
@@ -231,54 +256,49 @@ class MainController:
         with handle_error(self._module_name):
             dialog_view = AddEditDialogView()
             
-            # 获取分类列表
-            categories = self._ingredient_model.get_all_categories()
+            # 从服务获取分类
+            categories = self._ingredient_service.get_all_categories()
             
-            # 创建对话框
             dialog = dialog_view.create_dialog(
                 self._root,
                 ingredient=ingredient,
                 categories=categories
             )
             
-            # 注册对话框回调
-            dialog_view.register_callback(dialog_view.CB_ON_SAVE, lambda: self._on_save_ingredient(dialog_view))
+            # 注册回调
+            dialog_view.register_callback(
+                dialog_view.CB_ON_SAVE, 
+                lambda: self._on_save_ingredient(dialog_view)
+            )
             dialog_view.register_callback(dialog_view.CB_ON_CANCEL, dialog_view.close)
-            dialog_view.register_callback(dialog_view.CB_ON_AUTO_EXPIRY, lambda: self._on_auto_calculate_expiry(dialog_view))
-            dialog_view.register_callback(dialog_view.CB_ON_CATEGORY_CHANGE, lambda cat: self._on_category_change_in_dialog(dialog_view, cat))
+            dialog_view.register_callback(
+                dialog_view.CB_ON_AUTO_EXPIRY, 
+                lambda: self._on_auto_calculate_expiry(dialog_view)
+            )
+            dialog_view.register_callback(
+                dialog_view.CB_ON_CATEGORY_CHANGE, 
+                lambda cat: self._on_category_change_in_dialog(dialog_view, cat)
+            )
     
     def _on_save_ingredient(self, dialog_view: AddEditDialogView):
         """保存食材"""
         with handle_error(self._module_name) as ctx:
-            # 获取输入数据
             data = dialog_view.get_ingredient_data()
+            ingredient = Ingredient(**data)
             
-            # 创建食材对象
-            ingredient = Ingredient.from_dict(data)
+            # 注意：验证逻辑应该在服务层实现
+            # 这里只负责协调
             
-            # 验证
-            errors = ingredient.validate()
-            if errors:
-                self._main_view.show_message(
-                    "\n".join(errors),
-                    msg_type="error"
-                )
-                return
-            
-            # 保存
             if dialog_view.is_edit_mode:
-                success = self._ingredient_model.update_ingredient(ingredient)
+                success = self._ingredient_service.update_ingredient(ingredient)
                 if success:
                     self._main_view.show_message(messages.info.edit_success, msg_type="info")
             else:
-                new_id = self._ingredient_model.add_ingredient(ingredient)
+                new_id = self._ingredient_service.add_ingredient(ingredient)
                 if new_id > 0:
                     self._main_view.show_message(messages.info.add_success, msg_type="info")
             
-            # 关闭对话框
             dialog_view.close()
-            
-            # 刷新列表和推荐
             self._refresh_ingredients()
             self._refresh_recipes()
             self._check_expiry_alerts()
@@ -295,7 +315,7 @@ class MainController:
                 return
             
             purchase_date = dialog_view.purchase_date
-            expiry_date = self._ingredient_model.calculate_suggested_expiry(
+            expiry_date = self._ingredient_service.calculate_suggested_expiry(
                 category, purchase_date
             )
             
@@ -308,10 +328,7 @@ class MainController:
     
     def _on_category_change_in_dialog(self, dialog_view: AddEditDialogView, category: str):
         """对话框中分类变化"""
-        # 编辑模式时不自动计算，只在添加模式时
-        if not dialog_view.is_edit_mode:
-            # 可以在这里自动计算，但用户可能想手动输入
-            pass
+        pass
     
     def _on_delete_ingredient(self):
         """删除食材"""
@@ -325,19 +342,16 @@ class MainController:
         
         ingredient = detail_view.current_ingredient
         
-        # 确认删除
         confirm_msg = messages.confirm.confirm_delete.format(name=ingredient.name)
         if not self._main_view.show_confirm_dialog(confirm_msg):
             return
         
         with handle_error(self._module_name):
-            success = self._ingredient_model.delete_ingredient(ingredient.id)
+            success = self._ingredient_service.delete_ingredient(ingredient.id)
             if success:
                 self._main_view.show_message(messages.info.delete_success, msg_type="info")
                 self._refresh_ingredients()
                 self._check_expiry_alerts()
-                
-                # 清空详情
                 detail_view.update_detail(None)
             else:
                 self._main_view.show_message(messages.error.delete_failed, msg_type="error")
@@ -358,7 +372,6 @@ class MainController:
             dialog_view = MarkUsedDialogView()
             dialog = dialog_view.create_dialog(self._root, ingredient)
             
-            # 注册回调
             dialog_view.register_callback(
                 dialog_view.CB_ON_CONFIRM, 
                 lambda: self._on_confirm_mark_used(dialog_view, ingredient)
@@ -377,7 +390,7 @@ class MainController:
                 )
                 return
             
-            success = self._ingredient_model.mark_as_used(ingredient.id, quantity)
+            success = self._ingredient_service.mark_as_used(ingredient.id, quantity)
             if success:
                 self._main_view.show_message("已记录消耗", msg_type="info")
                 dialog_view.close()
@@ -392,26 +405,23 @@ class MainController:
     def _on_camera_recognition(self):
         """摄像头识别"""
         with handle_error(self._module_name):
-            # 提示用户
             self._main_view.show_message(
                 messages.info.camera_instruction,
                 msg_type="info"
             )
             
-            # 进行识别
-            results, message = self._ingredient_model.recognize_from_camera()
+            # 调用服务接口
+            results, message = self._ingredient_service.recognize_from_camera()
             
             if not results:
                 self._main_view.show_message(message, msg_type="warning")
                 return
             
-            # 显示识别结果对话框
             self._show_recognition_results(results)
     
     def _on_image_recognition(self):
         """从图片识别"""
         with handle_error(self._module_name):
-            # 选择图片文件
             file_path = filedialog.askopenfilename(
                 title="选择食材图片",
                 filetypes=[
@@ -423,8 +433,7 @@ class MainController:
             if not file_path:
                 return
             
-            # 进行识别
-            results = self._ingredient_model.recognize_from_image(file_path)
+            results = self._ingredient_service.recognize_from_image(file_path)
             
             if not results:
                 self._main_view.show_message(
@@ -433,7 +442,6 @@ class MainController:
                 )
                 return
             
-            # 显示识别结果对话框
             self._show_recognition_results(results)
     
     def _show_recognition_results(self, results: List[RecognitionResult]):
@@ -442,10 +450,8 @@ class MainController:
             dialog_view = RecognitionResultView()
             dialog = dialog_view.create_dialog(self._root)
             
-            # 更新结果
             dialog_view.update_results(results)
             
-            # 注册回调
             dialog_view.register_callback(
                 dialog_view.CB_ON_CONFIRM,
                 lambda: self._on_confirm_recognition(dialog_view)
@@ -464,8 +470,7 @@ class MainController:
                 )
                 return
             
-            # 添加选中的食材
-            count = self._ingredient_model.add_recognition_results(selected_results)
+            count = self._ingredient_service.add_recognition_results(selected_results)
             
             if count > 0:
                 self._main_view.show_message(
@@ -490,7 +495,8 @@ class MainController:
             if not recipe_view:
                 return
             
-            recommendations = self._recipe_model.get_recommendations()
+            # 调用服务接口
+            recommendations = self._recipe_service.get_recommendations()
             recipe_view.update_recommendations(recommendations)
     
     def _on_recipe_select(self, recipe_id: Optional[int]):
@@ -504,7 +510,8 @@ class MainController:
                 recipe_view.update_detail(None)
                 return
             
-            # 获取推荐详情
+            # 注意：这里使用视图的缓存数据
+            # 实际项目中可以选择从服务重新获取
             recommendation = recipe_view.get_recommendation_by_id(recipe_id)
             recipe_view.update_detail(recommendation)
     
@@ -521,32 +528,30 @@ class MainController:
             if not analytics_view:
                 return
             
-            # 获取统计数据
-            stats = self._analytics_model.get_consumption_stats()
+            # 调用服务接口
+            stats = self._analytics_service.get_consumption_stats()
             
-            # 获取过期数量
-            alerts = self._ingredient_model.get_expiry_alerts()
+            # 获取过期数量 - 从食材服务获取
+            alerts = self._ingredient_service.get_expiry_alerts()
             expired_count = sum(
                 1 for a in alerts 
                 if a.status == IngredientStatus.EXPIRED
             )
             
-            # 更新统计显示
             analytics_view.update_stats(stats, expired_count)
             
             # 获取采购建议
-            suggestions = self._analytics_model.get_purchase_suggestions()
+            suggestions = self._analytics_service.get_purchase_suggestions()
             analytics_view.update_suggestions(suggestions)
     
     def _on_generate_report(self):
         """生成月度报告"""
         with handle_error(self._module_name):
-            report = self._analytics_model.generate_monthly_report()
+            report = self._analytics_service.generate_monthly_report()
             
             dialog_view = ReportDialogView()
             dialog = dialog_view.create_dialog(self._root, report)
             
-            # 注册回调
             dialog_view.register_callback(
                 dialog_view.CB_ON_SAVE,
                 lambda: self._on_save_report(dialog_view, report)
@@ -556,7 +561,6 @@ class MainController:
     def _on_save_report(self, dialog_view: ReportDialogView, report: MonthlyReport):
         """保存报告"""
         with handle_error(self._module_name):
-            # 选择保存路径
             default_name = f"冰箱管家报告_{datetime.now().strftime('%Y%m')}.txt"
             file_path = filedialog.asksaveasfilename(
                 title="保存报告",
@@ -567,10 +571,8 @@ class MainController:
             if not file_path:
                 return
             
-            # 导出报告文本
-            report_text = self._analytics_model.export_report_text(report)
+            report_text = self._analytics_service.export_report_text(report)
             
-            # 保存文件
             with open(file_path, 'w', encoding='utf-8') as f:
                 f.write(report_text)
             
@@ -582,12 +584,11 @@ class MainController:
     def _on_waste_analysis(self):
         """浪费分析"""
         with handle_error(self._module_name):
-            analysis = self._analytics_model.get_waste_analysis()
+            analysis = self._analytics_service.get_waste_analysis()
             
             dialog_view = WasteAnalysisDialogView()
             dialog = dialog_view.create_dialog(self._root, analysis)
             
-            # 注册回调
             dialog_view.register_callback(dialog_view.CB_ON_CLOSE, dialog_view.close)
     
     # ==================== 其他回调 ====================
@@ -613,7 +614,8 @@ class MainController:
     def _check_expiry_alerts(self):
         """检查过期预警"""
         with handle_error(self._module_name):
-            alerts = self._ingredient_model.get_expiry_alerts(include_expired=True)
+            # 调用服务接口
+            alerts = self._ingredient_service.get_expiry_alerts(include_expired=True)
             
             if not alerts:
                 self._main_view.update_alert(

@@ -1,73 +1,70 @@
 """
 智能冰箱管家 - 主入口文件
-使用MVC架构和依赖注入
+使用MVC架构和完整的依赖注入
+
+依赖关系：
+main.py -> bootstrap.py (组装层) -> 具体实现类
+                    ↓
+              MainController (只依赖接口)
+                    ↓
+         ┌──────────┼──────────┐
+         ↓          ↓          ↓
+IIngredientService IRecipeService IAnalyticsService
+   (接口)           (接口)          (接口)
 """
 
 import tkinter as tk
 from tkinter import messagebox
 
-# 配置初始化
-from config import Config
+# 组装层 - 这是唯一知道具体实现的地方
+from bootstrap import (
+    get_composition_root,
+    get_ingredient_service,
+    get_recipe_service,
+    get_analytics_service,
+    initialize_app
+)
 
-# 核心组件
-from core.di_container import container, ServiceLifetime
+# 核心组件（只导入接口和抽象）
 from core.exceptions import ErrorHandler
 
-# 模型层
-from models.ingredient_model import IngredientModel
-from models.recipe_model import RecipeModel
-from models.analytics_model import AnalyticsModel
-
-# 控制层
+# 控制层（只依赖接口）
 from controllers.main_controller import MainController
-
-
-def initialize_dependencies():
-    """
-    初始化依赖注入容器
-    注册所有服务
-    """
-    # 注册模型层服务
-    # 使用单例模式，确保整个应用使用同一个实例
-    container.register_singleton(IngredientModel, IngredientModel)
-    container.register_singleton(RecipeModel, RecipeModel)
-    container.register_singleton(AnalyticsModel, AnalyticsModel)
-    
-    # 也可以使用工厂函数进行更复杂的初始化
-    # 例如：
-    # container.register_singleton(
-    #     IngredientModel,
-    #     factory=lambda: IngredientModel(
-    #         db_manager=CustomDBManager(),
-    #         food_recognizer=CustomRecognizer()
-    #     )
-    # )
 
 
 def main():
     """
     主函数
-    初始化应用并启动主循环
+    
+    遵循依赖注入原则：
+    1. 所有依赖在组装层创建
+    2. 控制器只依赖于抽象接口
+    3. 具体实现类只在组装层被引用
     """
     try:
-        # 初始化配置
-        Config.initialize()
+        # 初始化应用（配置、依赖等）
+        initialize_app()
         
-        # 初始化依赖注入容器
-        initialize_dependencies()
+        # 获取组装根
+        root_container = get_composition_root()
         
-        # 配置错误处理器（可选）
-        # 可以在这里配置日志文件输出等
+        # 从组装层获取所有服务（接口类型）
+        # 注意：这里返回的是 IIngredientService, IRecipeService, IAnalyticsService 接口类型
+        ingredient_service = get_ingredient_service()
+        recipe_service = get_recipe_service()
+        analytics_service = get_analytics_service()
         
         # 创建Tk根窗口
         root = tk.Tk()
         
-        # 创建控制器
-        # 方式1：直接创建（当前使用）
-        controller = MainController(root)
-        
-        # 方式2：使用依赖注入解析（未来扩展）
-        # controller = container.resolve(MainController)
+        # 创建控制器 - 强制依赖注入
+        # 所有服务必须通过构造函数传入，控制器不负责创建
+        controller = MainController(
+            root=root,
+            ingredient_service=ingredient_service,
+            recipe_service=recipe_service,
+            analytics_service=analytics_service
+        )
         
         # 启动主循环
         controller.run()

@@ -1,94 +1,83 @@
 """
 食谱模型
 封装食谱推荐相关的业务逻辑
+
+实现 IRecipeService 接口
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional, Dict, Any
-from enum import Enum
+
+# 从核心层导入数据类和接口（不再重复定义）
+from core import (
+    IRecipeService, IIngredientService,
+    Recipe, RecipeRecommendation
+)
 
 from core.exceptions import handle_error, ErrorHandler
 from config import messages
 
 
 @dataclass
-class Recipe:
-    """食谱数据类"""
-    id: Optional[int] = None
-    name: str = ""
-    category: str = ""
-    difficulty: str = ""
-    cook_time: int = 0
-    ingredients: List[Dict[str, str]] = field(default_factory=list)
-    instructions: List[str] = field(default_factory=list)
-    image_url: str = ""
-    source_url: str = ""
-
-
-@dataclass
-class RecipeRecommendation:
-    """食谱推荐结果"""
-    recipe: Recipe
-    available_ingredients: List[Dict[str, str]] = field(default_factory=list)
-    missing_ingredients: List[Dict[str, str]] = field(default_factory=list)
-    match_score: float = 0.0
-    
-    @property
-    def is_complete(self) -> bool:
-        """是否食材齐全"""
-        return len(self.missing_ingredients) == 0
-    
-    @property
-    def match_percentage(self) -> str:
-        """匹配百分比显示"""
-        return f"{self.match_score * 100:.0f}%"
-
-
-@dataclass
 class ShoppingItem:
-    """购物清单项"""
+    """购物清单项（内部使用的数据类）"""
     name: str
     quantity: str
     unit: str
     needed_for_recipes: List[str]
 
 
-class RecipeModel:
+class RecipeModel(IRecipeService):
     """
     食谱模型
-    封装食谱推荐相关的业务逻辑
+    
+    实现 IRecipeService 接口
+    
+    设计原则：
+    1. 依赖倒置：依赖于 IIngredientService 接口，而非具体实现
+    2. 构造函数注入：所有依赖必须通过构造函数传入
+    3. 单一职责：只负责食谱推荐的业务逻辑
+    
+    注意：
+    - 这个类不再负责创建底层依赖
+    - 底层依赖的创建移到了组装层（Composition Root）
     """
     
-    def __init__(self, recipe_recommender=None, ingredient_model=None):
+    def __init__(self, recipe_recommender=None, ingredient_service: IIngredientService = None):
         """
         构造函数
-        支持依赖注入
+        
+        Args:
+            recipe_recommender: 食谱推荐器实例
+            ingredient_service: 食材服务（必须实现 IIngredientService 接口）
         """
         self._recommender = recipe_recommender
-        self._ingredient_model = ingredient_model
+        self._ingredient_service = ingredient_service
         
         self._error_handler = ErrorHandler()
         self._module_name = "RecipeModel"
     
     @property
     def recommender(self):
-        """延迟初始化推荐器"""
+        """延迟初始化推荐器（向后兼容）"""
         if self._recommender is None:
             from recipe.recipe_recommender import RecipeRecommender
             self._recommender = RecipeRecommender()
         return self._recommender
     
     @property
-    def ingredient_model(self):
-        """延迟初始化食材模型"""
-        if self._ingredient_model is None:
+    def ingredient_service(self):
+        """延迟初始化食材服务（向后兼容）"""
+        if self._ingredient_service is None:
             from models.ingredient_model import IngredientModel
-            self._ingredient_model = IngredientModel()
-        return self._ingredient_model
+            self._ingredient_service = IngredientModel()
+        return self._ingredient_service
+    
+    # ==================== IRecipeService 接口实现 ====================
     
     def get_recommendations(self, max_results: int = 10) -> List[RecipeRecommendation]:
         """
-        获取食谱推荐
+        获取食谱推荐（IRecipeService 接口实现）
         """
         with handle_error(self._module_name) as ctx:
             # 获取当前库存
@@ -127,20 +116,9 @@ class RecipeModel:
         
         return []
     
-    def _get_available_ingredients_data(self) -> List[Dict[str, Any]]:
-        """
-        获取可用食材数据（用于推荐）
-        内部方法，不对外暴露
-        """
-        # 直接访问推荐器的方法获取原始数据格式
-        # 这是一个简化实现，实际项目中应该有更清晰的接口
-        from database.db_manager import DatabaseManager
-        db = DatabaseManager()
-        return db.get_all_ingredients()
-    
     def get_recipe_by_id(self, recipe_id: int) -> Optional[Recipe]:
         """
-        根据ID获取食谱详情
+        根据ID获取食谱（IRecipeService 接口实现）
         """
         with handle_error(self._module_name) as ctx:
             raw_recipe = self.recommender.get_recipe_by_id(recipe_id)
@@ -162,7 +140,7 @@ class RecipeModel:
     
     def search_recipes(self, keyword: str) -> List[Recipe]:
         """
-        搜索食谱
+        搜索食谱（IRecipeService 接口实现）
         """
         with handle_error(self._module_name) as ctx:
             raw_recipes = self.recommender.search_recipes(keyword)
@@ -182,6 +160,19 @@ class RecipeModel:
             ]
         
         return []
+    
+    # ==================== 内部辅助方法 ====================
+    
+    def _get_available_ingredients_data(self) -> List[Dict[str, Any]]:
+        """
+        获取可用食材数据（用于推荐）
+        内部方法，不对外暴露
+        """
+        from database.db_manager import DatabaseManager
+        db = DatabaseManager()
+        return db.get_all_ingredients()
+    
+    # ==================== 扩展方法（非接口必需） ====================
     
     def generate_shopping_list(self, recommendations: List[RecipeRecommendation]) -> List[ShoppingItem]:
         """

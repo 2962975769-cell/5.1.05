@@ -240,7 +240,7 @@ class ReportDialogView(StyledView):
         self.create_ui()
         
         # 显示报告内容
-        if report_text = self._format_report(report)
+        report_text = self._format_report(report)
         self._report_text.delete(1.0, tk.END)
         self._report_text.insert(tk.END, report_text)
         
